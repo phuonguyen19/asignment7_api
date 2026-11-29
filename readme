@@ -1,0 +1,181 @@
+# Todo & User REST API (JWT Authentication, Rate Limiting & OpenAPI)
+
+A Node.js and Express REST API for managing todo items and users, secured with JWT token-based authentication (15-minute access tokens + 7-day HTTP-only refresh token cookies), protected by IP rate limiting, supporting CSV content negotiation on `GET /todos`, and documented with OpenAPI 3.0 (Swagger UI).
+
+## Project Structure
+
+```text
+assignment7/
+├── src/
+│   ├── middleware/
+│   │   ├── auth.js
+│   │   └── rateLimiter.js
+│   ├── routes/
+│   │   ├── auth.js
+│   │   ├── index.js
+│   │   ├── todo.js
+│   │   └── users.js
+│   ├── services/
+│   │   ├── todos.js
+│   │   └── users.js
+│   ├── app.js
+│   ├── openApi.json
+│   └── server.js
+├── tests/
+│   ├── api.test.js
+│   ├── todo.test.js
+│   ├── unit.test.js
+│   └── user.test.js
+├── package.json
+└── README.md
+```
+
+## Setup & Running the Server
+
+1. Install dependencies:
+   ```bash
+   npm install
+   ```
+
+2. Start the server:
+   ```bash
+   node src/server.js
+   ```
+   The server runs at `http://localhost:3000`.
+
+3. Verify the public health endpoint:
+   ```http
+   GET http://localhost:3000/
+   ```
+   Response (`200 OK`):
+   ```json
+   {
+     "status": "running"
+   }
+   ```
+
+## Authentication & Security Overview
+
+All endpoints **except** `GET /`, `POST /auth/login`, `POST /auth/refresh`, and `POST /auth/logout` require a valid Bearer access token.
+
+- **Access Token (JWT):** Short-lived (**15 minutes**), returned in the JSON response on login/refresh and sent by clients in the `Authorization: Bearer <accessToken>` header.
+- **Refresh Token (JWT):** Long-lived (**7 days**), stored automatically in an `HttpOnly`, `SameSite=Strict` cookie named `refreshToken`.
+- **Token Refresh (`POST /auth/refresh`):** Validates the HTTP-only `refreshToken` cookie against the server allowlist and issues a new 15-minute access token.
+- **Logout (`POST /auth/logout`):** Invalidates/revokes the refresh token on the server and clears the `refreshToken` cookie.
+- **Rate Limiting (`express-rate-limit`):**
+  - **General API Limiter:** 100 requests per 15 minutes per IP across all endpoints.
+  - **Authentication Limiter:** 10 requests per 15 minutes per IP on `/auth/login` and `/auth/refresh` to protect against brute-force attacks.
+  - Exceeding either limit returns HTTP `429 Too Many Requests`.
+
+## OpenAPI & Interactive Swagger UI Documentation
+
+The OpenAPI 3.0 specification (`src/openApi.json`) is updated with `BearerAuth` and `RefreshCookie` security schemes, authentication endpoints, CSV media types, and `401`/`403`/`429` error responses.
+
+- **Swagger UI:** `http://localhost:3000/doc`
+
+### Testing in Swagger UI
+1. Start the server (`node src/server.js`) and open `http://localhost:3000/doc`.
+2. Expand **`POST /auth/login`**, click **Try it out**, and execute with:
+   ```json
+   {
+     "username": "admin",
+     "password": "password123"
+   }
+   ```
+   Your browser stores the `refreshToken` HTTP-only cookie automatically and returns an `accessToken`.
+3. Click the **Authorize** button at the top right of Swagger UI, paste the `accessToken` into **BearerAuth**, and click **Authorize**.
+4. Execute protected endpoints (`/todos`, `/users`).
+5. Test **`POST /auth/refresh`** to obtain a new access token from the cookie, or **`POST /auth/logout`** to revoke the refresh token and clear the cookie.
+
+## API Endpoints
+
+### Public Endpoints (No Access Token Required)
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/` | Health check (`{"status": "running"}`) |
+| `POST` | `/auth/login` | Authenticate user, return 15m `accessToken`, and set 7d `HttpOnly` `refreshToken` cookie |
+| `POST` | `/auth/refresh` | Obtain a new 15m `accessToken` using the `refreshToken` HTTP-only cookie |
+| `POST` | `/auth/logout` | Invalidate the server-side refresh token and clear the `refreshToken` cookie |
+
+### Protected Endpoints (`Authorization: Bearer <accessToken>` Required)
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `POST` | `/todos` | Create a new todo item (`201 Created`) |
+| `GET` | `/todos` | List all todos (supports `?state=todo\|doing\|done` and `Accept: application/json` or `text/csv`) |
+| `GET` | `/todos/{id}` | Retrieve a single todo by UUID (`200` / `404`) |
+| `PUT` | `/todos/{id}` | Update a todo item (`200` / `400` / `404`) |
+| `DELETE` | `/todos/{id}` | Delete a todo item (`200` / `404`) |
+| `GET` | `/users` | List all users |
+| `POST` | `/users` | Create a new user |
+| `GET` | `/users/{id}` | Retrieve a single user by UUID |
+| `PUT` | `/users/{id}` | Update a user |
+| `DELETE` | `/users/{id}` | Delete a user |
+
+## Request & Response Examples
+
+### 1. Login (`POST /auth/login`)
+Request:
+```json
+{
+  "username": "admin",
+  "password": "password123"
+}
+```
+Response (`200 OK` + `Set-Cookie: refreshToken=...; HttpOnly; SameSite=Strict`):
+```json
+{
+  "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "tokenType": "Bearer",
+  "expiresIn": 900
+}
+```
+
+### 2. Access Protected Todos (`GET /todos`)
+Request:
+```http
+GET http://localhost:3000/todos?state=done
+Authorization: Bearer <accessToken>
+Accept: text/csv
+```
+Response (`200 OK`, `Content-Type: text/csv`):
+```csv
+id,title,description,state,createdAt,updatedAt
+"550e8400-e29b-41d4-a716-446655440000","Write API documentation","OpenAPI + README examples","done","2026-11-26T09:00:00.000Z","2026-11-26T09:05:00.000Z"
+```
+
+### 3. Refresh Access Token (`POST /auth/refresh`)
+Request (cookie sent automatically by browser/client):
+```http
+POST http://localhost:3000/auth/refresh
+Cookie: refreshToken=<jwt>
+```
+Response (`200 OK`):
+```json
+{
+  "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "tokenType": "Bearer",
+  "expiresIn": 900
+}
+```
+
+### 4. Logout (`POST /auth/logout`)
+Request:
+```http
+POST http://localhost:3000/auth/logout
+Cookie: refreshToken=<jwt>
+```
+Response (`200 OK`):
+```json
+{
+  "message": "Logged out successfully"
+}
+```
+
+## Running Tests
+
+Run the test suite with:
+```bash
+npm test
+```
