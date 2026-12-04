@@ -2,8 +2,8 @@
   "name": "assignment-4",
   "version": "1.0.0",
   "scripts": {
-    "start": "node server.js",
-    "test": "NODE_OPTIONS=--experimental-vm-modules jest"
+    "start": "node src/server.js",
+    "test": "node --test tests/*.test.js"
   },
   "keywords": [],
   "author": "",
